@@ -130,23 +130,52 @@
   }
 
   /** 오류 화면 */
-  function errScreen(msg) {
-    app.innerHTML = '<div class="wrap">' + logo() + '<div class="card"><span class="err">⚠️ ' + esc(msg) + '</span></div>' +
+  function errScreen(msg, detail) {
+    app.innerHTML = '<div class="wrap">' + logo() + '<div class="card"><span class="err">⚠️ ' + esc(msg) + '</span>' +
+      (detail ? '<p class="muted" style="word-break:break-all">🔎 점검 정보 (이 화면을 캡처해 보내 주시면 원인을 찾을 수 있어요)<br>' + esc(detail) + '</p>' : '') + '</div>' +
       '<button id="bRetry">다시 시도</button><button class="sub" id="bReset">설치 코드 다시 넣기</button></div>';
     document.getElementById('bRetry').onclick = function () { location.reload(); };
     document.getElementById('bReset').onclick = function () { del(K_API); del(K_KEY); setupScreen(); };
   }
 
+  /** 서버가 대시보드 대신 다른 것을 줬을 때: 무엇이 왔는지 알아보기 쉬운 말 + 점검용 앞부분 (열쇠는 가림) */
+  function diagnose(html, info) {
+    var t = String(html || '');
+    var why = !t ? 'Apps Script 안에 Dashboard 파일이 없거나 비어 있어요.'
+      : /주인 확인/.test(t) ? '서버가 열쇠를 받아 주지 않았어요 (🔒 주인 확인 화면). 텔레그램 "앱설치"의 새 설치 코드를 "설치 코드 다시 넣기"로 넣어 주세요.'
+      : /옛 버전|업데이트 필요/.test(t) ? 'Apps Script 안의 Dashboard 파일이 옛 버전이에요. Dashboard.html을 최신으로 바꾸고 새 버전으로 배포하세요.'
+      : /파일이 아직 없어요|설정 필요/.test(t) ? 'Apps Script 안에 Dashboard 파일이 없어요.'
+      : /accounts\.google|ServiceLogin|signin/i.test(t) ? '웹앱이 구글 로그인을 요구해요. 배포 관리 → ✏️ → 액세스 권한이 "모든 사용자"인지 확인하세요.'
+      : /<html|<!doctype/i.test(t) ? '서버가 대시보드 대신 다른 웹 화면을 줬어요. Apps Script를 최신 버전(12-21-g 이후)으로 "새 버전" 배포했는지 확인하세요.'
+      : '서버가 대시보드 화면을 주지 않았어요.';
+    var snip = t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ')
+      .replace(/key=[A-Za-z0-9]+/g, 'key=…').replace(/\s+/g, ' ').trim().slice(0, 160);
+    var e = new Error(why);
+    e.detail = '앱 틀 v2 · 응답 ' + info.status + ' · ' + (info.type || '-') + ' · ' + t.length + '자' + (info.cache ? ' · 저장본' : '') +
+      ' · ' + (info.url || '-') + (snip ? ' · 앞부분: ' + snip : '');
+    return e;
+  }
+  /** 잘못 저장된 화면 지우기 (다음 시도는 반드시 서버에서 새로) */
+  function dropSavedHtml() {
+    if (!window.caches) return;
+    caches.open('aiapp-data-v1').then(function (c) {
+      return c.keys().then(function (ks) { ks.forEach(function (k) { if (/action=html/.test(k.url)) c.delete(k); }); });
+    }).catch(function () {});
+  }
+
   /** 대시보드 화면을 웹앱에서 받아 이 자리에 그림 */
   function openDash(c) {
     if (!c) return setupScreen();
+    var info = {};
     fetch(c.a + '?action=html&key=' + encodeURIComponent(c.k), { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .then(function (r) {
+        info = { status: r.status, type: r.headers.get('Content-Type') || '', cache: !!r.headers.get('X-From-Cache'),
+          url: String(r.url || '').replace(/[?#].*$/, '').replace(/^https?:\/\//, '') };
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      })
       .then(function (html) {
-        if (html.indexOf('/*__CONFIG__*/') < 0) {
-          throw new Error(html ? '서버가 대시보드 화면을 주지 않았어요. Apps Script를 최신 버전(12-21-g 이후)으로 배포했는지 확인하세요.'
-            : 'Apps Script 안에 Dashboard 파일이 없어요.');
-        }
+        if (html.indexOf('/*__CONFIG__*/') < 0) { dropSavedHtml(); throw diagnose(html, info); }
         html = html.replace('/*__CONFIG__*/', 'window.__CFG__=' + JSON.stringify({ api: c.a, key: c.k, pwa: 1 }) + ';')
           .replace(/<head>/i, '<head>' + HEAD);
         document.open(); document.write(html); document.close();
@@ -154,7 +183,8 @@
       .catch(function (e) {
         var off = navigator.onLine === false;
         errScreen(off ? '인터넷이 연결되어 있지 않고, 저장해 둔 화면도 아직 없어요. 연결된 뒤 한 번 열어 두면 다음부터는 인터넷 없이도 마지막 화면을 볼 수 있어요.'
-          : (/서버가|Dashboard/.test(e.message) ? e.message : '대시보드를 불러오지 못했어요. 열쇠가 바뀌었다면(열쇠바꾸기) "설치 코드 다시 넣기"를 누르고 텔레그램 "앱설치"의 새 코드를 넣으세요. (' + e.message + ')'));
+          : (e.detail ? e.message : '대시보드를 불러오지 못했어요. 열쇠가 바뀌었다면(열쇠바꾸기) "설치 코드 다시 넣기"를 누르고 텔레그램 "앱설치"의 새 코드를 넣으세요.'),
+          e.detail || ('오류: ' + e.message + (info.status ? ' · 응답 ' + info.status + ' · ' + info.url : '') + ' · 앱 틀 v2'));
       });
   }
 
