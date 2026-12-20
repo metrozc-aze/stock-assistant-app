@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1222">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AI투자비서">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>AI투자비서</title>
+<!--
+  AI투자비서 아이폰 앱(PWA) — 12-21-g
+  이 파일은 "불러오는 틀"이에요. 비밀정보는 없어요.
+  - 설치 코드(웹앱 주소 + 열쇠)는 텔레그램 "앱설치"가 주고, 이 휴대폰 안(localStorage)에만 저장돼요.
+  - 대시보드 화면·데이터는 매번 Apps Script 웹앱에서 받아요 → 화면 업데이트는 Apps Script 배포만으로 끝 (이 파일은 다시 안 올려도 됨).
+  - 인터넷이 없으면 sw.js가 저장해 둔 마지막 화면을 보여 줘요.
+-->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #070b16; color: #e8eef9; line-height: 1.6; }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 28px 18px 40px; }
+  .logo { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .logo img { width: 52px; height: 52px; border-radius: 12px; }
+  .logo b { font-size: 20px; }
+  .card { background: #0f1729; border: 1px solid rgba(140,170,230,.14); border-radius: 14px; padding: 16px; margin: 14px 0; }
+  ol { padding-left: 20px; margin: 8px 0; } li { margin: 6px 0; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 12px 16px; width: 100%; margin: 6px 0; background: #4d94f0; color: #fff; }
+  button.sub { background: #152038; color: #e8eef9; border: 1px solid rgba(140,170,230,.2); }
+  textarea { width: 100%; box-sizing: border-box; min-height: 84px; border-radius: 10px; border: 1px solid rgba(140,170,230,.25); background: #0b1222; color: #e8eef9; padding: 10px; font: 13px/1.4 ui-monospace, Menlo, monospace; }
+  .muted { color: #7b88a2; font-size: 13px; }
+  .ok { color: #ff8585; font-weight: 700; } .err { color: #7fb2ff; font-weight: 700; }
+  .spin { width: 34px; height: 34px; border: 3px solid #1b2845; border-top-color: #ef5d5d; border-radius: 50%; animation: s 0.9s linear infinite; margin: 40vh auto 12px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .center { text-align: center; }
+</style>
+</head>
+<body>
+<div id="app"><div class="spin"></div><div class="center muted">불러오는 중…</div></div>
+<script>
+(function () {
+  'use strict';
+  var K_API = 'dash_api', K_KEY = 'dash_key';   // 대시보드 ⚙ 설정과 같은 이름
+  var app = document.getElementById('app');
+  var standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  // 대시보드를 그린 뒤에도 "홈 화면에 추가"가 이 앱 이름·아이콘을 쓰도록 머리말에 같이 넣음
+  var HEAD = '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">' +
+    '<meta name="apple-mobile-web-app-title" content="AI투자비서"><meta name="apple-mobile-web-app-status-bar-style" content="black">' +
+    '<meta name="referrer" content="no-referrer"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png">' +
+    '<link rel="icon" type="image/png" href="icon-192.png">';
+
+  function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function logo() { return '<div class="logo"><img src="icon-180.png" alt=""><b>AI투자비서</b></div>'; }
+
+  /** 설치 코드 → {a: 웹앱 주소, k: 열쇠}. 링크 전체를 붙여 넣어도 됨 */
+  function decode(code) {
+    try {
+      code = String(code || '').trim();
+      var m = code.match(/k=([A-Za-z0-9_-]+)/); if (m) code = m[1];
+      code = code.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+      while (code.length % 4) code += '=';
+      var o = JSON.parse(atob(code));
+      if (!o || !/^https:\/\/script\.google\.com\/.+\/exec$/.test(o.a) && !/^http:\/\/localhost[:/]/.test(o.a)) return null;
+      if (!o.k || !/^[A-Za-z0-9]+$/.test(o.k)) return null;
+      return o;
+    } catch (e) { return null; }
+  }
+  function save(c) { set(K_API, c.a); set(K_KEY, c.k); }
+  function creds() { var a = get(K_API), k = get(K_KEY); return a && k ? { a: a, k: k } : null; }
+
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  }
+
+  /** Safari에서 설치 링크를 열었을 때: 홈 화면에 추가 안내 (주소의 #k= 는 일부러 남겨 둠 → 홈 화면 아이콘이 코드를 가져갈 수 있게) */
+  function installScreen(code) {
+    app.innerHTML = '<div class="wrap">' + logo() +
+      '<div class="card"><div class="ok">✅ 설치 코드를 받았어요</div>' +
+      '<ol><li><b>① 설치 코드 복사</b> 버튼을 누르세요 (앱이 코드를 물어볼 때 붙여 넣기용)</li>' +
+      '<li>화면 아래 가운데 <b>공유 버튼(□↑)</b> → 목록을 올려 <b>홈 화면에 추가</b></li>' +
+      '<li>이름이 <b>AI투자비서</b>인지 보고, <b>웹 앱으로 열기</b>가 보이면 켠 채로 → 오른쪽 위 <b>추가</b></li>' +
+      '<li>홈 화면의 <b>AI투자비서</b> 아이콘을 눌러 열기</li></ol>' +
+      '<button id="bCopy">① 설치 코드 복사</button><div id="cMsg" class="muted center"></div></div>' +
+      '<button class="sub" id="bOpen">지금 여기서 대시보드 보기</button>' +
+      '<p class="muted">공유 버튼이 안 보이면 이 화면이 텔레그램 안에서 열린 거예요 → 아래/위의 <b>나침반 🧭(Safari에서 열기)</b>를 먼저 누르세요.<br>' +
+      '⚠️ 설치 코드에는 열쇠가 들어 있어요. 다른 사람에게 보내지 마세요.</p></div>';
+    document.getElementById('bCopy').onclick = function () { copy(code); };
+    document.getElementById('bOpen').onclick = function () { openDash(creds()); };
+  }
+  function copy(text) {
+    var done = function () { document.getElementById('cMsg').innerHTML = '<span class="ok">복사했어요 ✓</span> 이제 공유(□↑) → 홈 화면에 추가'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+    } else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    var t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+    try { document.execCommand('copy'); done(); } catch (e) { document.getElementById('cMsg').textContent = '복사가 안 되면 텔레그램 메시지의 코드를 길게 눌러 복사하세요.'; }
+    document.body.removeChild(t);
+  }
+
+  /** 코드가 없을 때: 붙여 넣기 화면 */
+  function setupScreen(msg) {
+    app.innerHTML = '<div class="wrap">' + logo() +
+      (msg ? '<div class="card"><span class="err">' + esc(msg) + '</span></div>' : '') +
+      '<div class="card"><b>설치 코드를 넣어 주세요</b>' +
+      '<p class="muted">텔레그램에 <b>앱설치</b> 를 보내면 오는 메시지의 코드(또는 Safari 설치 화면에서 복사한 코드)예요. 처음 한 번만 넣으면 돼요.</p>' +
+      '<button id="bPaste">📋 붙여넣기</button>' +
+      '<textarea id="tCode" placeholder="여기에 길게 눌러 붙여넣기도 돼요"></textarea>' +
+      '<button class="sub" id="bOk">확인</button></div></div>';
+    var ta = document.getElementById('tCode');
+    document.getElementById('bPaste').onclick = function () {
+      if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(function (t) { ta.value = t; tryCode(t); }, function () { ta.focus(); });
+      else ta.focus();
+    };
+    document.getElementById('bOk').onclick = function () { tryCode(ta.value); };
+  }
+  function tryCode(t) {
+    var c = decode(t);
+    if (!c) return setupScreen('설치 코드가 맞지 않아요. 텔레그램 "앱설치" 메시지의 코드를 다시 복사해 주세요.');
+    save(c); openDash(c);
+  }
+
+  /** 오류 화면 */
+  function errScreen(msg) {
+    app.innerHTML = '<div class="wrap">' + logo() + '<div class="card"><span class="err">⚠️ ' + esc(msg) + '</span></div>' +
+      '<button id="bRetry">다시 시도</button><button class="sub" id="bReset">설치 코드 다시 넣기</button></div>';
+    document.getElementById('bRetry').onclick = function () { location.reload(); };
+    document.getElementById('bReset').onclick = function () { del(K_API); del(K_KEY); setupScreen(); };
+  }
+
+  /** 대시보드 화면을 웹앱에서 받아 이 자리에 그림 */
+  function openDash(c) {
+    if (!c) return setupScreen();
+    fetch(c.a + '?action=html&key=' + encodeURIComponent(c.k), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .then(function (html) {
+        if (html.indexOf('/*__CONFIG__*/') < 0) {
+          throw new Error(html ? '서버가 대시보드 화면을 주지 않았어요. Apps Script를 최신 버전(12-21-g 이후)으로 배포했는지 확인하세요.'
+            : 'Apps Script 안에 Dashboard 파일이 없어요.');
+        }
+        html = html.replace('/*__CONFIG__*/', 'window.__CFG__=' + JSON.stringify({ api: c.a, key: c.k, pwa: 1 }) + ';')
+          .replace(/<head>/i, '<head>' + HEAD);
+        document.open(); document.write(html); document.close();
+      })
+      .catch(function (e) {
+        var off = navigator.onLine === false;
+        errScreen(off ? '인터넷이 연결되어 있지 않고, 저장해 둔 화면도 아직 없어요. 연결된 뒤 한 번 열어 두면 다음부터는 인터넷 없이도 마지막 화면을 볼 수 있어요.'
+          : (/서버가|Dashboard/.test(e.message) ? e.message : '대시보드를 불러오지 못했어요. 열쇠가 바뀌었다면(열쇠바꾸기) "설치 코드 다시 넣기"를 누르고 텔레그램 "앱설치"의 새 코드를 넣으세요. (' + e.message + ')'));
+      });
+  }
+
+  var m = location.hash.match(/k=([A-Za-z0-9_-]+)/);
+  if (m) {
+    var c = decode(m[1]);
+    if (!c) return setupScreen('주소의 설치 코드가 맞지 않아요. 텔레그램에서 "앱설치"를 다시 보내 주세요.');
+    save(c);
+    if (!standalone) return installScreen(m[1]);
+  }
+  openDash(creds());
+})();
+</script>
+</body>
+</html>
