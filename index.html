@@ -151,7 +151,7 @@
     var snip = t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ')
       .replace(/key=[A-Za-z0-9]+/g, 'key=…').replace(/\s+/g, ' ').trim().slice(0, 160);
     var e = new Error(why);
-    e.detail = '앱 틀 v2 · 응답 ' + info.status + ' · ' + (info.type || '-') + ' · ' + t.length + '자' + (info.cache ? ' · 저장본' : '') +
+    e.detail = '앱 틀 v3 · 응답 ' + info.status + ' · ' + (info.type || '-') + ' · ' + t.length + '자' + (info.cache ? ' · 저장본' : '') +
       ' · ' + (info.url || '-') + (snip ? ' · 앞부분: ' + snip : '');
     return e;
   }
@@ -175,16 +175,17 @@
         return r.text();
       })
       .then(function (html) {
-        if (html.indexOf('/*__CONFIG__*/') < 0) { dropSavedHtml(); throw diagnose(html, info); }
-        html = html.replace('/*__CONFIG__*/', 'window.__CFG__=' + JSON.stringify({ api: c.a, key: c.k, pwa: 1 }) + ';')
-          .replace(/<head>/i, '<head>' + HEAD);
+        // 대시보드인지는 UI_VERSION 줄로 판단 (Apps Script가 화면 파일의 주석을 지워서 /*__CONFIG__*/ 표시는 없을 수 있음)
+        if (!/UI_VERSION\s*=/.test(html) || !/<head>/i.test(html)) { dropSavedHtml(); throw diagnose(html, info); }
+        var cfgJs = 'window.__CFG__=' + JSON.stringify({ api: c.a, key: c.k, pwa: 1 }) + ';';
+        html = html.replace('/*__CONFIG__*/', '').replace(/<head>/i, '<head><script>' + cfgJs + '<\/script>' + HEAD);
         document.open(); document.write(html); document.close();
       })
       .catch(function (e) {
         var off = navigator.onLine === false;
         errScreen(off ? '인터넷이 연결되어 있지 않고, 저장해 둔 화면도 아직 없어요. 연결된 뒤 한 번 열어 두면 다음부터는 인터넷 없이도 마지막 화면을 볼 수 있어요.'
           : (e.detail ? e.message : '대시보드를 불러오지 못했어요. 열쇠가 바뀌었다면(열쇠바꾸기) "설치 코드 다시 넣기"를 누르고 텔레그램 "앱설치"의 새 코드를 넣으세요.'),
-          e.detail || ('오류: ' + e.message + (info.status ? ' · 응답 ' + info.status + ' · ' + info.url : '') + ' · 앱 틀 v2'));
+          e.detail || ('오류: ' + e.message + (info.status ? ' · 응답 ' + info.status + ' · ' + info.url : '') + ' · 앱 틀 v3'));
       });
   }
 
