@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>AI 투자비서</title>
+<!-- 12-26 텔레그램 미니앱. 비밀정보 없음: 본인 확인은 텔레그램 서명을 서버(Apps Script)가 검사 -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root { --bg: #070b16; --card: #0f1729; --in: #152038; --line: rgba(140,170,230,.16); --tx: #e8eef9; --mut: #93a3c0; --acc: #4d94f0; --good: #ff8585; --bad: #7fb2ff; --warn: #f5b84d; }
+* { box-sizing: border-box; } [hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--tx); font: 15px/1.5 -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; -webkit-tap-highlight-color: transparent; }
+.app { max-width: 560px; margin: 0 auto; padding: 14px 14px calc(104px + env(safe-area-inset-bottom)); }
+header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; } header b { font-size: 19px; }
+.mut { color: var(--mut); font-size: 13px; } .up { color: var(--good); } .dn { color: var(--bad); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .big { font-size: 27px; font-weight: 700; line-height: 1.3; margin: 2px 0; }
+h2 { font-size: 15px; margin: 18px 2px 8px; }
+.g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .g3 .card { padding: 10px 6px; text-align: center; margin: 0; } .g3 b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+.g2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+button { font: inherit; color: var(--tx); background: var(--in); border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; min-height: 46px; cursor: pointer; }
+button:disabled { opacity: .5; } button.p { background: #2567bd; border-color: #2567bd; color: #fff; font-weight: 600; } button.w { width: 100%; }
+button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.pill { font-size: 12px; border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; white-space: nowrap; }
+.li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); } .li:first-child { border-top: 0; } .li > :last-child { text-align: right; flex: none; max-width: 60%; font-variant-numeric: tabular-nums; }
+.li.tap { cursor: pointer; width: 100%; background: none; border-width: 1px 0 0; border-radius: 0; text-align: left; padding: 10px 0; min-height: 0; } .li.tap:first-child { border-top-width: 0; }
+.bar { height: 6px; border-radius: 6px; background: #1c2945; margin-top: 8px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--acc); }
+pre { white-space: pre-wrap; word-break: break-all; font: 11.5px/1.45 ui-monospace, Menlo, Consolas, monospace; background: #0b1222; border-radius: 10px; padding: 10px; margin: 8px 0; max-height: 130px; overflow: auto; user-select: all; }
+nav { position: fixed; bottom: 0; left: 0; right: 0; background: #0b1222; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+nav div { max-width: 560px; margin: auto; display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 8px 8px; }
+nav button { background: none; border: 0; color: var(--mut); font-size: 12px; padding: 5px; } nav button span { display: block; font-size: 19px; line-height: 1.3; } nav button[aria-current="page"] { color: #fff; background: var(--in); }
+#toast { position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #24345a; border-radius: 10px; padding: 10px 14px; font-size: 13.5px; width: max-content; max-width: 90vw; z-index: 20; }
+#full { position: fixed; inset: 0; background: var(--bg); z-index: 10; display: flex; flex-direction: column; } #full iframe { flex: 1; width: 100%; border: 0; } #full .top { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; } #full .top button { min-height: 38px; padding: 6px 14px; }
+</style>
+</head>
+<body>
+<div class="app" id="app"><div class="card">불러오는 중…</div></div>
+<nav aria-label="메뉴"><div>
+  <button type="button" data-t="home" aria-current="page"><span>🏠</span>홈</button><button type="button" data-t="find"><span>🔎</span>발굴</button>
+  <button type="button" data-t="test"><span>📐</span>검증</button><button type="button" data-t="work"><span>🛠</span>작업실</button>
+</div></nav>
+<div id="full" hidden><div class="top"><b>📈 전체 대시보드</b><button type="button" id="fClose">닫기</button></div></div>
+<div id="toast" role="status" hidden></div>
+<script>
+(function () {
+  'use strict';
+  var tg = (window.Telegram && window.Telegram.WebApp) || null, $ = function (id) { return document.getElementById(id); }, app = $('app');
+  var id = (location.search.match(/[?&]a=([\w-]+)/) || [])[1] || '', api = window.__TGAPI__ || (id ? 'https://script.google.com/macros/s/' + id + '/exec' : '');
+  var tab = 'home', D = {}, busy = {}, key = '', frame = null;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function num(v, d) { return v === '' || v == null || isNaN(v) ? '-' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: d || 0 }); }
+  function pct(v, d) { if (v === '' || v == null || isNaN(v)) return '<span class="mut">-</span>'; v = Number(v); return '<span class="' + (v > 0 ? 'up' : v < 0 ? 'dn' : '') + '">' + (v > 0 ? '+' : '') + v.toFixed(d == null ? 1 : d) + '%</span>'; }
+  function md(d) { var a = String(d || '').split('-'); return a.length > 2 ? +a[1] + '/' + parseInt(a[2], 10) : ''; }
+  function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} return null; }
+  function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toast.h); toast.h = setTimeout(function () { $('toast').hidden = true; }, 3800); }
+  function hap(k) { try { tg.HapticFeedback.notificationOccurred(k); } catch (e) {} }
+  function confirmBox(t, cb) { try { if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) return tg.showConfirm(t, function (y) { if (y) cb(); }); } catch (e) {} if (window.confirm(t)) cb(); }
+
+  function call(op, extra, cb) {
+    var q = 'action=tg&op=' + op + '&init=' + encodeURIComponent((tg && tg.initData) || '');
+    Object.keys(extra || {}).forEach(function (k) { q += '&' + k + '=' + encodeURIComponent(extra[k]); });
+    var ctl = window.AbortController ? new AbortController() : null, h = setTimeout(function () { if (ctl) ctl.abort(); }, 60000);
+    fetch(api + '?' + q, { cache: 'no-store', signal: ctl ? ctl.signal : undefined }).then(function (r) { return r.text(); }).then(function (t) {
+      var o; try { o = JSON.parse(t); } catch (e) { o = { ok: false, msg: /accounts\.google|ServiceLogin/.test(t) ? '웹앱 액세스 권한이 "모든 사용자"가 아니에요.' : '서버가 옛 버전이에요. 새 버전으로 배포한 뒤 다시 열어 주세요.' }; }
+      clearTimeout(h); cb(o);
+    }).catch(function () { clearTimeout(h); cb({ ok: false, net: true, msg: navigator.onLine === false ? '인터넷이 연결되어 있지 않아요.' : '서버 응답이 없어요. 잠시 뒤 다시 눌러 주세요.' }); });
+  }
+  function load(t, force) {
+    if (busy[t]) return; busy[t] = true; draw();
+    call(t, {}, function (o) {
+      busy[t] = false;
+      if (o.ok) { if (o.key) { key = o.key; delete o.key; } o._err = ''; D[t] = o; store('tg_' + t, o); if (force) toast('새로 고쳤어요'); }
+      else if (o.auth === false) { D = {}; ['home', 'find', 'test', 'work'].forEach(function (k) { try { localStorage.removeItem('tg_' + k); } catch (e) {} }); D.auth = o.msg; }
+      else { D[t] = D[t] || {}; D[t]._err = o.msg; }
+      draw();
+    });
+  }
+  function act(a, pid, btn) {
+    btn.disabled = true;
+    call('act', { act: a, id: pid || '' }, function (o) {
+      btn.disabled = false; toast(o.msg || (o.ok ? '보냈어요' : '실패했어요')); hap(o.ok ? 'success' : 'error');
+      if (pid && (o.ok || /이미 처리/.test(o.msg || ''))) { if (D.home && D.home.todo) D.home.todo = D.home.todo.filter(function (x) { return x.id !== pid; }); draw(); load('home'); }
+    });
+  }
+
+  function head(t, sub) { return '<header><div><b>' + t + '</b>' + (sub ? '<br><span class="mut">' + sub + '</span>' : '') + '</div><button type="button" class="pill" data-re style="min-height:36px" aria-label="새로 고침"' + (busy[tab] ? ' disabled' : '') + '>' + (busy[tab] ? '받는 중…' : '🔄') + '</button></header>'; }
+  function foot(o) { return (o && o._err ? '<div class="card" style="border-color:var(--warn)">⚠️ ' + esc(o._err) + (o.at ? '<br><span class="mut">아래는 ' + esc(o.at) + ' 에 받은 화면이에요.</span>' : '') + '</div>' : ''); }
+  var V = {
+    home: function (o) {
+      var g = o.regime, x = o.idx || {}, p = o.pred || {}, T = o.todo || [];
+      var ix = function (n, q) { q = q || {}; return '<div class="card"><span class="mut">' + n + '</span><b>' + num(q.close, 0) + '</b>' + pct(q.chg, 2) + '</div>'; };
+      return head('AI 투자비서', o.at ? esc(o.at) + ' 기준' : '') + foot(o) + (!o.at ? '' :
+        '<div class="card"><div class="row"><span class="mut">🌡 시장 국면' + (g ? ' · ' + md(g.date) : '') + '</span>' + (g ? '<span class="pill">통과 ' + esc(g.pass) + '종목</span>' : '') + '</div><div class="big">' + (g ? esc(g.state) : '아직 판정 없음') + '</div>' +
+          (g ? '<div>' + (g.p.buy === false ? '<b class="dn">신규 매수 중단</b> · ' : '') + '목표 +' + esc(g.p.target) + '% · 손절 ' + esc(g.p.stop) + '% · 현금 ' + esc(g.p.cash) + '%</div><div class="mut">' + esc(g.reason) + '</div>' : '') + '</div>' +
+        '<div class="g3">' + ix('KOSPI', x.kospi) + ix('KOSDAQ', x.kosdaq) + '<div class="card"><span class="mut">예측 적중</span><b>' + (p.n ? esc(p.rate) + '%' : '-') + '</b><span class="mut">최근 ' + Math.min(10, p.n || 0) + '번</span></div></div>' +
+        '<h2>오늘 할 일' + (T.length ? ' ' + T.length : '') + '</h2>' + (T.length ? T.map(function (t) {
+          return '<div class="card"><div class="row"><b>💡 ' + esc(t.title) + '</b><span class="pill">' + esc(t.kind) + '</span></div><div class="mut" style="margin:4px 0 10px">' + esc(t.date) + (t.why ? ' · ' + esc(t.why) : '') + '</div><div class="g2"><button type="button" class="p" data-a="ok" data-id="' + esc(t.id) + '" data-q="이 제안을 승인할까요? 앞으로의 추천·예측에 적용돼요.">✅ 승인</button><button type="button" data-a="no" data-id="' + esc(t.id) + '" data-q="이 제안을 거절할까요?">❌ 거절</button></div></div>';
+        }).join('') : '<div class="card mut">승인을 기다리는 제안이 없어요.</div>') +
+        '<h2>빠른 실행</h2><div class="g2"><button type="button" data-a="verify" data-q="GPT 로직검증을 시작할까요? (OpenAI 요금이 들어요, 2~5분)">🔍 로직검증</button><button type="button" data-a="aibrief" data-q="AI 심층 브리핑을 시작할까요? (OpenAI 요금이 들어요, 1~3분)">🧠 AI 브리핑</button><button type="button" data-a="update">🔄 가격 갱신</button><button type="button" data-a="newsscan" data-q="GPT로 최신 뉴스를 찾을까요? (OpenAI 요금이 들어요)">🔎 최신 뉴스</button></div>' +
+        '<p class="mut">결과는 대화방으로 와요.</p><button type="button" class="w p" data-dash="A">📈 전체 대시보드 열기</button>');
+    },
+    find: function (o) {
+      var N = { pat: '패턴', flow: '수급', theme: '테마', acc: '매집' };
+      return head('🏆 발굴 Top 20', o.at ? esc(o.at) + ' 기준' : '') + foot(o) + (!o.rows ? '' : o.rows.length ? '<div class="card">' + o.rows.map(function (r, i) {
+        var f = Object.keys(N).filter(function (k) { return r.f[k] != null; }).map(function (k) { return N[k] + ' ' + Math.round(r.f[k]); }).join(' · ');
+        return '<button type="button" class="li tap" data-nv="' + esc(r.tk) + '"><span>' + (i + 1) + '. <b>' + esc(r.name) + '</b><br><span class="mut">' + esc(f) + '</span></span><span>' + r.score + '점<br><span class="mut">' + num(r.close) + '</span> ' + pct(r.chg) + '</span></button>';
+      }).join('') + '</div>' : '<div class="card mut">아직 발굴된 종목이 없어요.</div>') +
+        '<div class="g2"><button type="button" data-a="scanrun">🔭 패턴 스캔</button><button type="button" data-a="flowrun">🏦 수급 수집</button></div><p class="mut">종목을 누르면 네이버 증권이 열려요.</p><button type="button" class="w p" data-dash="B">📈 차트까지 보기 (대시보드 B)</button>';
+    },
+    test: function (o) {
+      return head('📐 공식 검증', o.at ? (o.week ? '주간 성적표 ' + md(o.week) + ' · ' : '') + '목표 적중률 ' + esc(o.target) + '%' : '') + foot(o) + (!o.list ? '' :
+        '<div class="card"><div class="row"><span>모의테스트 판정</span><b>' + num(o.n) + '건 · 성공 ' + (o.n ? Math.round(o.okn / o.n * 100) + '%' : '-') + '</b></div></div><h2>공식</h2>' +
+        o.list.map(function (f) { var need = f.fin < 10 ? 10 : 30, w = Math.min(100, Math.round(f.fin / need * 100));
+          return '<div class="card"><div class="row"><b>' + esc(f.s) + ' ' + esc(f.id) + (f.status === '멈춤' ? ' ⏸' : f.status === '채택' ? ' ✅' : '') + '</b><span>' + (f.fin ? '평균 ' + pct(f.avg) : '<span class="mut">판정 전</span>') + '</span></div><div>' + esc(f.name) + '</div><div class="mut">실전 ' + f.fin + '건' + (f.fin ? ' · 적중 ' + esc(f.hit) + '%' : '') + (f.run ? ' · 진행 ' + f.run : '') + (f.bt_hit !== '' && f.bt_hit != null ? ' / 과거 적중 ' + esc(f.bt_hit) + '% · 평균 ' + pct(f.bt_avg) : '') + '</div><div class="bar"><i style="width:' + w + '%"></i></div><div class="mut">' + (f.fin >= 30 ? '판정 30건 넘음' : (need === 10 ? '신호' : '채택') + ' 기준 ' + need + '건까지 ' + (need - f.fin) + '건') + '</div></div>'; }).join('') +
+        '<h2>최근 판정</h2><div class="card">' + (o.recent.length ? o.recent.map(function (m) { return '<div class="li"><span><b>' + esc(m.name) + '</b><br><span class="mut">' + esc(m.src) + ' · ' + esc(m.note) + '</span></span><span>' + (m.r === 'OK' ? '<b class="up">✅ 성공</b>' : m.r === 'PART' ? '🟡 부분' : '<b class="dn">❌ 실패</b>') + '<br><span class="mut">' + md(m.d) + '</span></span></div>'; }).join('') : '<span class="mut">아직 판정된 종목이 없어요.</span>') + '</div>') +
+        '<div class="g2"><button type="button" data-a="fmlweek">📊 주간 성적표</button><button type="button" class="p" data-dash="C">📈 종목별 차트</button></div>';
+    },
+    work: function (o) {
+      var same = o.server && o.server === o.ui;
+      return head('🛠 작업실', o.at ? esc(o.at) + ' 기준' : '') + foot(o) + (!o.server ? '' :
+        '<div class="card"><div class="li"><span>버전</span><b>' + esc(o.server) + ' ' + (same ? '✅' : '⚠️ 화면 ' + esc(o.ui || '없음')) + '</b></div><div class="li"><span>마지막 16:10 작업</span><span>' + esc(o.evening || '기록 없음') + '</span></div><div class="li"><span>진행 중인 GPT 작업</span><span>' + num(o.running) + '개</span></div>' +
+          '<div class="li" style="display:block"><span>마지막 오류 기록</span><div class="mut">' + (o.err ? esc(o.err.at) + ' · ' + esc(o.err.where) + '<br>' + esc(o.err.msg) : '없음') + '</div></div></div>' +
+        '<h2>새 환경에서 이어 하기</h2><div class="card"><b>💻 새 PC</b><div class="mut">시작 → PowerShell을 열고 아래 한 줄을 붙여 넣으세요. GitHub·구글 로그인만 하면 준비가 끝나요.</div><pre id="cPc">' + esc(o.pc) + '</pre><button type="button" class="w" data-copy="cPc">📋 명령 복사</button></div>' +
+        '<div class="card"><b>🤖 Claude 첫 메시지</b><pre id="cCl">' + esc(o.claude) + '</pre><button type="button" class="w" data-copy="cCl">📋 문장 복사</button></div>' +
+        '<div class="card"><b>📱 새 휴대폰</b><div class="mut">텔레그램에 같은 계정으로 로그인하면 이 앱이 그대로 열려요. 옛 휴대폰을 잃어버렸으면 텔레그램 설정 → 기기에서 로그아웃하고, 대화방에 <b>열쇠바꾸기</b>를 보내세요.</div></div>' +
+        '<div class="g2"><button type="button" data-a="newenv">💬 대화방으로 받기</button><button type="button" data-a="help">📖 도움말</button></div>');
+    }
+  };
+  function draw() {
+    if (D.auth || !api) { app.innerHTML = '<div class="card"><b>🔒 열 수 없어요</b><p>' + esc(D.auth || '주소가 올바르지 않아요. 텔레그램에서 "미니앱"을 보내 나온 버튼으로 열어 주세요.') + '</p></div>'; return; }
+    app.innerHTML = V[tab](D[tab] || {});
+    document.querySelectorAll('nav button').forEach(function (b) { if (b.dataset.t === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  }
+  function go(t) { tab = t; if (!D[t]) D[t] = store('tg_' + t) || undefined; scrollTo(0, 0); if (busy[t]) draw(); else load(t); }
+
+  // ---- 전체 대시보드: 같은 앱 폴더의 index.html (아이폰 앱과 같은 화면)을 안쪽 창으로 ----
+  function openDash(page) {
+    if (!key) { toast('열쇠를 받는 중이에요. 잠시 뒤 다시 눌러 주세요.'); load('home'); return; }
+    try { localStorage.setItem('dash_api', api); localStorage.setItem('dash_key', key); } catch (e) { return toast('이 텔레그램에서는 화면 저장이 막혀 있어요. 대화방의 📈 대시보드 버튼을 써 주세요.'); }
+    closeDash(); frame = document.createElement('iframe'); frame.title = '전체 대시보드'; frame.src = 'index.html#' + page; $('full').appendChild(frame); $('full').hidden = false; document.body.style.overflow = 'hidden';
+    frame.addEventListener('load', hook); setTimeout(hook, 4000);
+    try { tg.BackButton.show(); } catch (e) {}
+  }
+  function hook() {   // 안쪽 창의 바깥 링크(네이버 등)는 텔레그램 브라우저로
+    try { var d = frame.contentDocument; if (!d || d.__tg) return; d.__tg = 1; d.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('a[href^="http"]'); if (!a) return; e.preventDefault(); e.stopPropagation(); link(a.href); }, true); } catch (e) {}
+  }
+  function closeDash() { if (frame) { frame.remove(); frame = null; } $('full').hidden = true; document.body.style.overflow = ''; try { tg.BackButton.hide(); } catch (e) {} }
+  function link(u) { try { if (tg && tg.initData) return tg.openLink(u); } catch (e) {} window.open(u, '_blank'); }
+  function copy(el) {
+    var t = $(el).textContent, ok = function () { toast('복사했어요'); hap('success'); };
+    var old = function () { var r = document.createRange(); r.selectNodeContents($(el)); var s = getSelection(); s.removeAllRanges(); s.addRange(r); try { if (document.execCommand('copy')) return ok(); } catch (e) {} toast('글자를 길게 눌러 복사해 주세요'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok, old); else old();
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var d = b.dataset;
+    if (d.t) return go(d.t);
+    if (d.re !== undefined) return load(tab, true);
+    if (d.a) return d.q ? confirmBox(d.q, function () { act(d.a, d.id, b); }) : act(d.a, d.id, b);
+    if (d.dash) return openDash(d.dash);
+    if (d.nv) return link('https://m.stock.naver.com/domestic/stock/' + d.nv + '/total');
+    if (d.copy) return copy(d.copy);
+    if (b.id === 'fClose') closeDash();
+  });
+  try { tg.ready(); tg.expand(); tg.setHeaderColor('#070b16'); tg.setBackgroundColor('#070b16'); tg.BackButton.onClick(closeDash); } catch (e) {}
+  try { if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes(); } catch (e) {}
+  if (tg && tg.initData) go('home'); else { D.auth = '텔레그램 안에서만 열려요. 봇 대화방의 📱 앱 버튼을 눌러 주세요.'; draw(); }
+})();
+</script>
+</body>
+</html>
